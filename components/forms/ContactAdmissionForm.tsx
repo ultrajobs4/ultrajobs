@@ -1,220 +1,137 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import {
-  admissionActionInitialState,
-  submitAdmissionAction,
-} from "@/app/actions/admission";
-import { CguAcceptance } from "@/components/legal/CguAcceptance";
-import { PhoneDialFields } from "@/components/forms/PhoneDialFields";
-import { COUNTRIES_RESIDENCE } from "@/lib/countries-residence";
-import type { AdmissionTopic } from "@/lib/schemas/admission";
-
-const TOPICS: { value: AdmissionTopic; label: string }[] = [
-  { value: "bootcamps", label: "UltraBootcamps" },
-  { value: "hub", label: "Hub" },
-  { value: "travel", label: "TravelBootcamps" },
-  { value: "events", label: "Événements" },
-];
-
-const MESSAGE_PLACEHOLDER: Record<AdmissionTopic, string> = {
-  bootcamps: "Programme souhaité, contexte professionnel, objectifs…",
-  hub: "Niveau Hub visé, expérience, disponibilité…",
-  travel: "Destination ou période souhaitée, contexte…",
-  events: "Thématique ou type d’événement qui vous intéresse…",
-};
+import { useMemo, useState } from "react";
 
 export function ContactAdmissionForm() {
-  const [state, formAction, pending] = useActionState(
-    submitAdmissionAction,
-    admissionActionInitialState,
-  );
-  const [topic, setTopic] = useState<AdmissionTopic>("bootcamps");
+  const [pending, setPending] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [message, setMessage] = useState("");
+  const [accepted, setAccepted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const safeState = state ?? admissionActionInitialState;
-  const fieldErrors = safeState.fieldErrors ?? {};
+  const isEmailValid = useMemo(() => {
+    const v = email.trim();
+    if (!v) return false;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+  }, [email]);
 
-  const inputClass =
-    "rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3 text-white outline-none placeholder:text-[#D9D9D9]/40 focus:border-[#FF1F6D]/50";
-  const sel = `${inputClass} w-full appearance-none bg-[#1E1E22]`;
-  const lbl =
-    "mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65";
+  const isPhoneValid = useMemo(() => {
+    const digits = phone.replace(/\D/g, "");
+    return digits.length >= 8;
+  }, [phone]);
+
+  const canSubmit =
+    fullName.trim().length >= 2 &&
+    isEmailValid &&
+    isPhoneValid &&
+    accepted &&
+    !pending;
 
   return (
-    <form action={formAction} className="grid gap-4">
-      <input type="hidden" name="topic" value={topic} />
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError(null);
 
-      <div className="mb-2 flex flex-wrap gap-3">
-        {TOPICS.map(({ value, label }) => {
-          const isActive = topic === value;
-          return (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setTopic(value)}
-              className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                isActive
-                  ? "bg-[#FF1F6D] text-white"
-                  : "border border-white/10 bg-white/5 text-[#D9D9D9] hover:border-[#FF1F6D]/30"
-              }`}
-            >
-              {label}
-            </button>
+        if (!canSubmit) {
+          setError("Merci de compléter tous les champs obligatoires.");
+          return;
+        }
+
+        setPending(true);
+        try {
+          const subject = encodeURIComponent("Demande d’admission UltraJobs");
+          const body = encodeURIComponent(
+            `Nom & prénom: ${fullName.trim()}\nEmail: ${email.trim()}\nTéléphone: ${phone.trim()}\n\nMessage:\n${message.trim()}`,
           );
-        })}
-      </div>
 
-      {safeState.message ? (
-        <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
-            safeState.ok
-              ? "border-[#FF1F6D]/30 bg-[#FF1F6D]/10 text-[#D9D9D9]"
-              : "border-red-500/40 bg-red-500/10 text-[#D9D9D9]"
-          }`}
-          role="status"
-        >
-          {safeState.message}
-        </div>
-      ) : null}
-
+          window.location.href = `mailto:hello@ultrajobs.pro?subject=${subject}&body=${body}`;
+        } finally {
+          setPending(false);
+        }
+      }}
+      className="grid gap-4"
+    >
       <div>
-        <label htmlFor="fullName" className="sr-only">
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65">
           Nom complet
         </label>
         <input
-          id="fullName"
-          name="fullName"
-          required
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
+          className="w-full rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3.5 text-[15px] text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45"
+          placeholder="Ex: Awa Koné"
           autoComplete="name"
-          className={`w-full ${inputClass}`}
-          placeholder="Nom complet"
-          aria-invalid={Boolean(fieldErrors.fullName)}
-          aria-describedby={
-            fieldErrors.fullName ? "err-fullName" : undefined
-          }
+          required
         />
-        {fieldErrors.fullName ? (
-          <p id="err-fullName" className="mt-1 text-xs text-red-400">
-            {fieldErrors.fullName}
-          </p>
-        ) : null}
       </div>
 
       <div>
-        <label htmlFor="email" className="sr-only">
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65">
           Email
         </label>
         <input
-          id="email"
-          name="email"
-          type="email"
-          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="w-full rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3.5 text-[15px] text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45"
+          placeholder="Ex: hello@exemple.com"
           autoComplete="email"
-          className={`w-full ${inputClass}`}
-          placeholder="Email"
-          aria-invalid={Boolean(fieldErrors.email)}
-          aria-describedby={fieldErrors.email ? "err-email" : undefined}
-        />
-        {fieldErrors.email ? (
-          <p id="err-email" className="mt-1 text-xs text-red-400">
-            {fieldErrors.email}
-          </p>
-        ) : null}
-      </div>
-
-      <div>
-        <label className={lbl} htmlFor="countryOfResidence">
-          Pays de résidence *
-        </label>
-        <select
-          id="countryOfResidence"
-          name="countryOfResidence"
-          className={sel}
+          inputMode="email"
           required
-          defaultValue="CI"
-          aria-invalid={Boolean(fieldErrors.countryOfResidence)}
-          aria-describedby={
-            fieldErrors.countryOfResidence ? "err-country" : undefined
-          }
-        >
-          {COUNTRIES_RESIDENCE.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-        {fieldErrors.countryOfResidence ? (
-          <p id="err-country" className="mt-1 text-xs text-red-400">
-            {fieldErrors.countryOfResidence}
-          </p>
-        ) : null}
-      </div>
-
-      <div>
-        <PhoneDialFields
-          label="Téléphone *"
-          dialName="phoneDialCode"
-          numberName="phoneLocal"
-          dialId="adm-dial"
-          numberId="adm-phone-local"
         />
-        {fieldErrors.phoneDialCode ? (
-          <p className="mt-1 text-xs text-red-400">
-            {fieldErrors.phoneDialCode}
-          </p>
-        ) : null}
-        {fieldErrors.phoneLocal ? (
-          <p className="mt-1 text-xs text-red-400">{fieldErrors.phoneLocal}</p>
-        ) : null}
       </div>
 
       <div>
-        <label htmlFor="message" className="sr-only">
-          Message
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65">
+          Téléphone / WhatsApp
+        </label>
+        <input
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          className="w-full rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3.5 text-[15px] text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45"
+          placeholder="Ex: 07 08 19 07 91"
+          autoComplete="tel"
+          inputMode="tel"
+          required
+        />
+      </div>
+
+      <div>
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65">
+          Message (optionnel)
         </label>
         <textarea
-          id="message"
-          name="message"
-          required
-          className={`min-h-[140px] w-full ${inputClass}`}
-          placeholder={MESSAGE_PLACEHOLDER[topic]}
-          aria-invalid={Boolean(fieldErrors.message)}
-          aria-describedby={
-            fieldErrors.message ? "err-message" : undefined
-          }
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          className="min-h-[120px] w-full resize-y rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3.5 text-[15px] text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45"
+          placeholder="Décris brièvement ton objectif et le programme visé."
         />
-        {fieldErrors.message ? (
-          <p id="err-message" className="mt-1 text-xs text-red-400">
-            {fieldErrors.message}
-          </p>
-        ) : null}
       </div>
 
-      {fieldErrors.acceptCgu ? (
-        <p className="text-xs text-red-400">{fieldErrors.acceptCgu}</p>
-      ) : null}
+      <label className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-[#D9D9D9]/80">
+        <input
+          type="checkbox"
+          checked={accepted}
+          onChange={(e) => setAccepted(e.target.checked)}
+          className="mt-1"
+          required
+        />
+        <span>J’accepte d’être recontacté par UltraJobs.</span>
+      </label>
 
-      <CguAcceptance accent="#FF1F6D" name="acceptCgu" />
+      {error ? (
+        <p className="text-sm font-medium text-[#FF1F6D]">{error}</p>
+      ) : null}
 
       <button
         type="submit"
-        disabled={pending}
-        className="flex items-center justify-center gap-2 rounded-xl bg-[#FF1F6D] px-5 py-4 font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+        disabled={!canSubmit}
+        className="rounded-xl bg-[#FF1F6D] px-6 py-4 font-semibold text-white transition enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {pending ? (
-          <>
-            <span
-              className="inline-block size-5 shrink-0 animate-spin rounded-full border-2 border-white/30 border-t-[#FF1F6D]"
-              aria-hidden
-            />
-            Envoi en cours…
-          </>
-        ) : (
-          "Envoyer ma demande"
-        )}
+        {pending ? "Ouverture…" : "Envoyer"}
       </button>
     </form>
   );
 }
-
-export default ContactAdmissionForm;

@@ -168,7 +168,7 @@ export function HomePageClient() {
         <div className="grid items-center gap-12 lg:grid-cols-2">
           <div>
             <p className="mb-4 text-sm uppercase tracking-[0.25em] text-[#D9D9D9]/60">
-              UltraJobs — Département IPMD, Abidjan
+              UltraJobs — Abidjan
             </p>
 
             <h1
@@ -225,53 +225,14 @@ export function HomePageClient() {
             <div className="absolute -left-10 top-10 h-40 w-40 rounded-full bg-[#FF1F6D]/20 blur-3xl" />
             <div className="absolute -bottom-10 right-0 h-48 w-48 rounded-full bg-[#FF1F6D]/10 blur-3xl" />
 
-            <div className="relative rounded-[28px] border border-white/10 bg-white/5 p-6 shadow-2xl backdrop-blur-md">
-              <div className="mb-6 flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-[#D9D9D9]/60">Écosystème membre</p>
-                  <h2 className={`${headingClass} text-2xl font-bold text-white`}>
-                    UltraJobs
-                  </h2>
-                </div>
-                <div className="rounded-full bg-[#FF1F6D]/15 px-3 py-1 text-sm font-medium text-[#FF1F6D]">
-                  Actif
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {[
-                  ["Bootcamps", "Ecosystem → Visionpreneur"],
-                  ["Hub Business", "Réseau • Opportunités • Closing"],
-                  ["TravelBootcamps", "Immersion • Networking"],
-                ].map(([label, value]) => (
-                  <div
-                    key={label}
-                    className="rounded-2xl border border-white/10 bg-[#1E1E22]/80 p-4"
-                  >
-                    <p className="text-sm text-[#D9D9D9]/60">{label}</p>
-                    <p className="mt-2 text-lg font-semibold text-white">
-                      {value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-6 grid grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <p className="text-sm text-[#D9D9D9]/60">Hub Specialist</p>
-                  <p className={`${headingClass} mt-2 text-xl font-bold text-white`}>
-                    38 250 FCFA
-                  </p>
-                  <p className="text-sm text-[#D9D9D9]/60">/ mois</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <p className="text-sm text-[#D9D9D9]/60">Ecosystem</p>
-                  <p className={`${headingClass} mt-2 text-xl font-bold text-white`}>
-                    285 000 FCFA
-                  </p>
-                  <p className="text-sm text-[#D9D9D9]/60">entrée</p>
-                </div>
+            <div className="relative overflow-hidden rounded-[28px] border border-white/10 bg-white/5 shadow-2xl backdrop-blur-md">
+              <div className="h-[420px] w-full sm:h-[480px] lg:h-[560px]">
+                <img
+                  src="/ultrajobs-hero.png"
+                  alt="UltraJobs"
+                  className="h-full w-full object-cover object-center"
+                  loading="eager"
+                />
               </div>
             </div>
           </div>
@@ -426,7 +387,7 @@ export function HomePageClient() {
           </h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-[#D9D9D9]/75">
             Les dates précises (open days, masterclass, networking) sont
-            communiquées par le département IPMD et dans votre espace membre
+            communiquées par notre équipe et dans votre espace membre
             après admission — nous ne publions pas de calendrier fictif en ligne.
           </p>
         </div>
@@ -615,13 +576,13 @@ export function HomePageClient() {
                   </Link>
                 </li>
               ))}
-              <li className="text-[#D9D9D9]/55">IPMD — Abidjan</li>
+              <li className="text-[#D9D9D9]/55">Abidjan</li>
             </ul>
           </div>
         </div>
 
         <div className="border-t border-white/10 px-4 py-5 text-center text-sm text-[#D9D9D9]/55">
-          © {currentYear} UltraJobs — Département IPMD. Tous droits réservés.
+          © {currentYear} UltraJobs. Tous droits réservés.
         </div>
       </footer>
 

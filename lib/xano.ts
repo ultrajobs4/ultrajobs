@@ -89,6 +89,25 @@ export type AdmissionInput = {
   programSlug?: string;
 };
 
+export type PublicAdmissionLeadInput = {
+  civilite: string;
+  prenom: string;
+  nom_de_famille: string;
+  date_de_naissance: string;
+  email: string;
+  telephone: string;
+  whatsapp?: string;
+  pays: string;
+  programme: string;
+  bootcamp: string;
+  langue_certificat: string;
+  preference_de_format?: string;
+  schedule_preference?: string;
+  message?: string;
+  conditions_acceptees: boolean;
+  topic: ProgramCategory;
+};
+
 export type Enrollment = {
   id: string;
   programSlug?: string;
@@ -216,7 +235,10 @@ export class XanoError extends Error {
 function requireEnv(name: keyof NodeJS.ProcessEnv): string {
   const v = process.env[name];
   if (v === undefined || v.trim() === "") {
-    throw new Error(`Missing required environment variable: ${String(name)}`);
+    throw new Error(
+      `Missing required environment variable: ${String(name)}. ` +
+        `Set it in your environment (e.g. .env.local) and restart the server.`,
+    );
   }
   return v.trim();
 }
@@ -284,6 +306,14 @@ async function rawRequest<TResponse, TBody = undefined>(
   }
 
   if (!response.ok) {
+    if (path === "/admissions") {
+      console.error("[xano] request failed", {
+        method,
+        url,
+        status: response.status,
+        response: parsed,
+      });
+    }
     const apiError =
       parsed !== null &&
       typeof parsed === "object" &&
@@ -646,15 +676,54 @@ export async function applyGatewayPaymentWebhook(
 /** Formulaire admission public (sans JWT) — clé API */
 
 export async function submitPublicAdmissionLead(
-  data: AdmissionInput,
+  data: PublicAdmissionLeadInput,
 ): Promise<Enrollment> {
   try {
-    return await request<Enrollment, AdmissionInput>(
-      "POST",
-      "/leads/admission",
-      { body: data },
-    );
+    const payload = {
+      civilite: data.civilite,
+      "civilité": data.civilite,
+      civility: data.civilite,
+      prenom: data.prenom,
+      "prénom": data.prenom,
+      first_name: data.prenom,
+      nom_de_famille: data.nom_de_famille,
+      last_name: data.nom_de_famille,
+      date_de_naissance: data.date_de_naissance,
+      date_of_birth: data.date_de_naissance,
+      date_of_birth_iso: data.date_de_naissance,
+      date_of_birth_ymd: data.date_de_naissance,
+      email: data.email,
+      telephone: data.telephone,
+      "téléphone": data.telephone,
+      phone: data.telephone,
+      whatsapp: data.whatsapp,
+      WhatsApp: data.whatsapp,
+      pays: data.pays,
+      country: data.pays,
+      programme: data.programme,
+      program_requested: data.programme,
+      bootcamp: data.bootcamp,
+      level_requested: data.bootcamp,
+      langue_certificat: data.langue_certificat,
+      certificate_language: data.langue_certificat,
+      preference_de_format: data.preference_de_format,
+      format_preference: data.preference_de_format,
+      schedule_preference: data.schedule_preference,
+      message: data.message,
+      conditions_acceptees: data.conditions_acceptees,
+      terms_accepted: data.conditions_acceptees,
+      topic: data.topic,
+    };
+    const res = await request<Enrollment, typeof payload>("POST", "/admissions", {
+      body: payload,
+    });
+    return res;
   } catch (e) {
+    console.error("[xano] submitPublicAdmissionLead failed", {
+      error: e,
+      email: data.email,
+      topic: data.topic,
+    });
     if (e instanceof XanoError) {
       throw e;
     }
@@ -672,19 +741,41 @@ export async function submitAdmissionLead(
   payload: AdmissionFormValues,
 ): Promise<XanoResult<Enrollment>> {
   try {
-    const phone = combineInternationalPhone(
-      payload.phoneDialCode,
-      payload.phoneLocal,
+    const telephone = combineInternationalPhone(
+      payload.telephone_dial_code,
+      payload.telephone_local,
     );
-    const countryLabel =
-      COUNTRIES_RESIDENCE.find((c) => c.value === payload.countryOfResidence)
-        ?.label ?? payload.countryOfResidence;
-    const message = `${payload.message}\n\nPays de résidence : ${countryLabel}`;
+
+    const whatsappLocal = payload.whatsapp_local?.trim();
+    const whatsappDial = payload.whatsapp_dial_code?.trim();
+    const whatsapp = whatsappLocal
+      ? combineInternationalPhone(whatsappDial ?? "", whatsappLocal)
+      : undefined;
+
+    const year = payload.birthYear.padStart(4, "0");
+    const month = payload.birthMonth.padStart(2, "0");
+    const day = payload.birthDay.padStart(2, "0");
+    const date_de_naissance = `${year}-${month}-${day}`;
+
+    const baseMessage = payload.message?.trim();
+    const message = baseMessage && baseMessage.length > 0 ? baseMessage : undefined;
+
     const data = await submitPublicAdmissionLead({
-      fullName: payload.fullName,
+      civilite: payload.civilite,
+      prenom: payload.prenom,
+      nom_de_famille: payload.nom_de_famille,
+      date_de_naissance,
       email: payload.email,
-      phone,
+      telephone,
+      whatsapp,
+      pays: payload.pays,
+      programme: payload.programme,
+      bootcamp: payload.bootcamp,
+      langue_certificat: payload.langue_certificat,
+      preference_de_format: payload.preference_de_format || undefined,
+      schedule_preference: payload.schedule_preference || undefined,
       message,
+      conditions_acceptees: payload.conditions_acceptees === "on",
       topic: payload.topic,
     });
     return { data, error: null };

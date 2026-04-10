@@ -29,6 +29,8 @@ import { COUNTRIES_RESIDENCE } from "@/lib/countries-residence";
 import { CguAcceptance } from "@/components/legal/CguAcceptance";
 import { PhoneDialFields } from "@/components/forms/PhoneDialFields";
 import { sora } from "@/lib/fonts";
+import { submitAdmissionAction } from "@/app/actions/admission";
+import { useActionState } from "react";
 import {
   useCallback,
   useEffect,
@@ -38,6 +40,47 @@ import {
   useState,
 } from "react";
 
+function resolveProgrammeDetailsFromBootcampLabel(
+  label: string,
+): {
+  level: BootcampTabKey;
+  formation: BootcampFormation;
+} | null {
+  const match = label.match(/^([^—]+) — (.+)$/);
+  if (!match) return null;
+  const rawLevel = match[1]?.trim() ?? "";
+  const name = match[2]?.trim() ?? "";
+
+  const findByName = (
+    level: BootcampTabKey,
+    formations: readonly BootcampFormation[],
+  ): { level: BootcampTabKey; formation: BootcampFormation } | null => {
+    const found = formations.find((f) => f.name === name);
+    return found ? { level, formation: found } : null;
+  };
+
+  if (rawLevel === "Ecosystem") return findByName("ecosystem", ECOSYSTEM_FORMATIONS);
+  if (rawLevel === "Specialist") return findByName("specialist", SPECIALIST_FORMATIONS);
+  if (rawLevel === "Manager") return findByName("manager", MANAGER_FORMATIONS);
+  if (rawLevel === "Visionpreneur")
+    return findByName("visionpreneur", VISIONPRENEUR_FORMATIONS);
+
+  if (rawLevel.startsWith("Applications")) {
+    for (const g of APPLICATIONS_GROUPS) {
+      const found = g.formations.find((f) => f.name === name);
+      if (found) return { level: "applications", formation: found };
+    }
+  }
+  if (rawLevel.startsWith("Langues")) {
+    for (const g of BOOTCAMPS_LANGUES_GROUPS) {
+      const found = g.formations.find((f) => f.name === name);
+      if (found) return { level: "langues", formation: found };
+    }
+  }
+
+  return null;
+}
+
 const BG = "#1E1E22";
 const ACCENT = "#FF1F6D";
 const TEXT = "#D9D9D9";
@@ -45,10 +88,15 @@ const NAV_H = 66;
 const SCROLL_OFFSET = NAV_H + 56;
 
 const inp =
-  "w-full rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3 text-sm text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45";
+  "w-full rounded-xl border border-white/10 bg-[#1E1E22] px-4 py-3.5 text-[15px] text-white outline-none placeholder:text-[#D9D9D9]/35 focus:border-[#FF1F6D]/45";
 const sel = `${inp} appearance-none bg-[#1E1E22]`;
 const lbl =
   "mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-[#D9D9D9]/65";
+const hint = "mt-1 text-xs text-[#D9D9D9]/55";
+
+type FormFeedback =
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string };
 
 type HubOffer = {
   id: string;
@@ -70,6 +118,42 @@ type TabId =
   | "events";
 
 type ProgrammeFamily = "UltraBootcamps" | "UltraJobs Hub" | "TravelBootcamps";
+
+type BootcampScope = "all" | BootcampTabKey;
+
+function bootcampScopeFromTab(tab: TabId): BootcampScope {
+  if (tab === "events") return "all";
+  return tab;
+}
+
+function bootcampScopeFromHubTitle(title: string): BootcampScope {
+  const t = title.trim().toLowerCase();
+  if (t.includes("manager")) return "manager";
+  if (t.includes("visionpreneur")) return "visionpreneur";
+  if (t.includes("specialist")) return "specialist";
+  return "all";
+}
+
+function getAdmissionBootcampLabelsForScope(scope: BootcampScope): string[] {
+  if (scope === "all") return getAdmissionBootcampLabels();
+  if (scope === "langues") return getAdmissionLanguesBootcampLabels();
+  if (scope === "ecosystem") return ECOSYSTEM_FORMATIONS.map((f) => `Ecosystem — ${f.name}`);
+  if (scope === "specialist")
+    return SPECIALIST_FORMATIONS.map((f) => `Specialist — ${f.name}`);
+  if (scope === "manager") return MANAGER_FORMATIONS.map((f) => `Manager — ${f.name}`);
+  if (scope === "visionpreneur")
+    return VISIONPRENEUR_FORMATIONS.map((f) => `Visionpreneur — ${f.name}`);
+  if (scope === "applications") {
+    const out: string[] = [];
+    APPLICATIONS_GROUPS.forEach((g) => {
+      g.formations.forEach((f) => {
+        out.push(`Applications — ${g.title} — ${f.name}`);
+      });
+    });
+    return out;
+  }
+  return getAdmissionBootcampLabels();
+}
 
 const TABS: { id: TabId; label: string; scrollId: string }[] = [
   { id: "ecosystem", label: "ECOSYSTEM", scrollId: "section-bootcamp-tab-panel" },
@@ -773,6 +857,8 @@ export default function UltraJobsMarketingHome() {
     family: ProgrammeFamily;
     bootcamp?: string;
     bootcampList: "all" | "langues";
+    bootcampScope: BootcampScope;
+    lockFamily: boolean;
   } | null>(null);
   const [eventCtx, setEventCtx] = useState<{
     month: string;
@@ -784,7 +870,57 @@ export default function UltraJobsMarketingHome() {
   const [contactTrack, setContactTrack] = useState<ProgrammeFamily>(
     "UltraBootcamps",
   );
-  const [contactSent, setContactSent] = useState(false);
+  const [contactFeedback, setContactFeedback] = useState<FormFeedback | null>(
+    null,
+  );
+  const [contactClientErrors, setContactClientErrors] = useState<
+    Record<string, string | undefined>
+  >({});
+  const [contactFormState, contactFormAction, isContactPending] = useActionState(
+    submitAdmissionAction,
+    { ok: false, message: "", fieldErrors: {} }
+  );
+
+  useEffect(() => {
+    if (!contactFormState.message) return;
+
+    const hasFieldErrors = Object.values(contactFormState.fieldErrors ?? {}).some(
+      Boolean,
+    );
+
+    if (contactFormState.ok) {
+      setContactFeedback({
+        kind: "success",
+        message:
+          "Votre demande a bien été enregistrée. Nous vous contacterons dans un délai de 24h. Veuillez consulter régulièrement votre email.",
+      });
+    } else {
+      setContactFeedback({
+        kind: "error",
+        message:
+          contactFormState.message ||
+          "Impossible d’enregistrer votre demande pour le moment. Réessayez plus tard ou contactez admission@ultrajobs.pro.",
+      });
+    }
+
+    const t = window.setTimeout(() => setContactFeedback(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [contactFormState.ok, contactFormState.message, contactFormState.fieldErrors]);
+
+  useEffect(() => {
+    if (contactFormState.ok) return;
+    const fieldErrors = contactFormState.fieldErrors ?? {};
+    const entries = Object.entries(fieldErrors).filter(([, v]) => Boolean(v));
+    if (entries.length === 0) return;
+
+    const [firstKey] = entries[0] as [string, unknown];
+    const el = document.querySelector<HTMLElement>(
+      `[name="${CSS.escape(firstKey)}"]`,
+    );
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    if ("focus" in el) (el as HTMLElement).focus();
+  }, [contactFormState.ok, contactFormState.fieldErrors]);
 
   const programmeModalTitleId = useId();
   const incubationProgrammeTitleId = useId();
@@ -841,14 +977,23 @@ export default function UltraJobsMarketingHome() {
     (
       family: ProgrammeFamily,
       bootcamp?: string,
-      bootcampList?: "all" | "langues",
+      opts?: { bootcampList?: "all" | "langues"; bootcampScope?: BootcampScope },
     ) => {
       setProgrammeModal(null);
       setIncubationProgramme(null);
       const resolvedList: "all" | "langues" =
-        bootcampList ??
+        opts?.bootcampList ??
         (bootcamp?.startsWith("Langues —") ? "langues" : "all");
-      setAdmissionOpen({ family, bootcamp, bootcampList: resolvedList });
+      const resolvedScope: BootcampScope =
+        opts?.bootcampScope ??
+        (resolvedList === "langues" ? "langues" : "all");
+      setAdmissionOpen({
+        family,
+        bootcamp,
+        bootcampList: resolvedList,
+        bootcampScope: resolvedScope,
+        lockFamily: true,
+      });
     },
     [],
   );
@@ -856,7 +1001,7 @@ export default function UltraJobsMarketingHome() {
   const openFormationAdmission = useCallback(
     (level: BootcampTabKey, formation: BootcampFormation) => {
       const label = `${BOOTCAMP_LEVEL_HEADERS[level].title.split("—")[0]?.trim() ?? level} — ${formation.name}`;
-      openAdmission("UltraBootcamps", label);
+      openAdmission("UltraBootcamps", label, { bootcampScope: level });
     },
     [openAdmission],
   );
@@ -917,9 +1062,14 @@ export default function UltraJobsMarketingHome() {
                 openAdmission(
                   "UltraBootcamps",
                   undefined,
-                  lastBootcampTabRef.current === "langues"
-                    ? "langues"
-                    : "all",
+                  {
+                    bootcampList:
+                      lastBootcampTabRef.current === "langues" ? "langues" : "all",
+                    bootcampScope:
+                      lastBootcampTabRef.current === "langues"
+                        ? "langues"
+                        : bootcampScopeFromTab(lastBootcampTabRef.current),
+                  },
                 )
               }
               className="rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
@@ -984,9 +1134,14 @@ export default function UltraJobsMarketingHome() {
                   openAdmission(
                     "UltraBootcamps",
                     undefined,
-                    lastBootcampTabRef.current === "langues"
-                      ? "langues"
-                      : "all",
+                    {
+                      bootcampList:
+                        lastBootcampTabRef.current === "langues" ? "langues" : "all",
+                      bootcampScope:
+                        lastBootcampTabRef.current === "langues"
+                          ? "langues"
+                          : bootcampScopeFromTab(lastBootcampTabRef.current),
+                    },
                   );
                   setMenuOpen(false);
                 }}
@@ -1020,21 +1175,26 @@ export default function UltraJobsMarketingHome() {
           <div className="grid gap-14 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-7">
               <h1
-                className={`${heading} text-4xl font-extrabold leading-[1.08] text-white md:text-6xl md:leading-[1.05]`}
+                className={`${heading} text-3xl font-extrabold leading-[1.08] text-white md:text-5xl md:leading-[1.05]`}
               >
-                Accélérez votre carrière sur les marchés internationaux.
+                <span className="block">Digital. Intelligence artificielle. Innovation.</span>
+                <span className="mt-3 block whitespace-nowrap text-xl font-semibold text-[#D9D9D9]/85 md:text-3xl">
+                  Accélérez votre carrière à l’international.
+                </span>
               </h1>
               <p className="mt-8 max-w-2xl text-base font-light leading-relaxed text-[#D9D9D9]/88 md:text-xl md:leading-8">
-                Accélérez votre carrière. UltraJobs combine bootcamps, Hub
-                business, TravelBootcamps et un agenda d’événements premium —
-                pour les talents exigeants qui veulent monter en gamme sans
-                attendre.
+                Apprenez le digital et l’IA, valorisez votre expertise et
+                monétisez-la.
               </p>
               <p className="mt-6 max-w-2xl text-base font-light leading-relaxed text-[#D9D9D9]/80 md:text-lg md:leading-8">
-                Maîtrisez les outils les plus demandés à l’international. Avec
-                UltraJobs, profitez de bootcamps axés business et monétisation :
-                une immersion réelle avec 80&nbsp;% de pratique pour une
-                opérationnalité immédiate.
+                UltraJobs combine bootcamps, Hub business, Travel Bootcamps et
+                événements pour vous aider à accéder aux métiers les plus
+                demandés ou développer rapidement votre business. profitez de
+                bootcamps axés sur les compétences les plus demandées à
+                l’international.
+              </p>
+              <p className="mt-6 max-w-2xl text-base font-light leading-relaxed text-[#D9D9D9]/80 md:text-lg md:leading-8">
+                C’est 80&nbsp;% de pratique pour une opérationnalité immédiate.
               </p>
               <div className="mt-10 flex flex-col gap-4 sm:flex-row">
                 <button
@@ -1054,27 +1214,17 @@ export default function UltraJobsMarketingHome() {
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-5 lg:grid-cols-2">
-              {[
-                { v: "11", l: "Mois d’agenda / an" },
-                { v: "5+", l: "Niveaux bootcamp" },
-                { v: "72h", l: "Réponse admission" },
-                { v: "FCFA", l: "Paiements locaux" },
-              ].map((s) => (
-                <div
-                  key={s.l}
-                  className="rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] to-transparent p-5 backdrop-blur-md"
-                >
-                  <p
-                    className={`${heading} text-3xl font-extrabold text-white md:text-4xl`}
-                  >
-                    {s.v}
-                  </p>
-                  <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-[#D9D9D9]/50">
-                    {s.l}
-                  </p>
+            <div className="lg:col-span-5">
+              <div className="relative overflow-hidden rounded-[2rem] border border-white/10 bg-white/[0.03] shadow-2xl">
+                <div className="h-[420px] w-full sm:h-[480px] lg:h-[560px]">
+                  <img
+                    src="/ultrajobs-hero.png"
+                    alt="UltraJobs"
+                    className="h-full w-full object-cover object-center"
+                    loading="eager"
+                  />
                 </div>
-              ))}
+              </div>
             </div>
           </div>
         </div>
@@ -1135,6 +1285,7 @@ export default function UltraJobsMarketingHome() {
                   openAdmission(
                     "UltraBootcamps",
                     `Applications — ${groupTitle} — ${f.name}`,
+                    { bootcampScope: "applications" },
                   );
                   return;
                 }
@@ -1145,6 +1296,7 @@ export default function UltraJobsMarketingHome() {
                   openAdmission(
                     "UltraBootcamps",
                     `${groupTitle} — ${f.name}`,
+                    { bootcampScope: "langues", bootcampList: "langues" },
                   );
                   return;
                 }
@@ -1237,6 +1389,7 @@ export default function UltraJobsMarketingHome() {
                       openAdmission(
                         "UltraBootcamps",
                         offer.formation.name,
+                        { bootcampScope: "all" },
                       )
                     }
                     className="w-full rounded-xl border border-white/15 py-3 text-sm font-semibold text-[#D9D9D9] transition hover:bg-white/5"
@@ -1304,6 +1457,7 @@ export default function UltraJobsMarketingHome() {
                     openAdmission(
                       "UltraBootcamps",
                       ULTRA_LABS_OFFER.formation.name,
+                      { bootcampScope: "all" },
                     )
                   }
                   className="w-full rounded-xl border border-white/15 py-3 text-sm font-semibold text-[#D9D9D9] transition hover:bg-white/5"
@@ -1359,7 +1513,11 @@ export default function UltraJobsMarketingHome() {
                 </ul>
                 <button
                   type="button"
-                  onClick={() => openAdmission("UltraJobs Hub", h.title)}
+                  onClick={() =>
+                    openAdmission("UltraJobs Hub", undefined, {
+                      bootcampScope: bootcampScopeFromHubTitle(h.title),
+                    })
+                  }
                   className="mt-8 w-full rounded-xl py-3 text-sm font-semibold text-white"
                   style={{ backgroundColor: ACCENT }}
                 >
@@ -1444,7 +1602,7 @@ export default function UltraJobsMarketingHome() {
             <p
               className={`${heading} mt-4 text-3xl font-extrabold text-white`}
             >
-              Lisbonne · Dubaï · Montréal
+              Lisbonne · Dubaï · Montréal · Marrakech · Dakar · Tunis · Accra · Pretoria
             </p>
             <p className="mt-4 text-sm leading-relaxed text-[#D9D9D9]/75">
               Calendrier communiqué aux candidats retenus et membres Hub.
@@ -1470,7 +1628,7 @@ export default function UltraJobsMarketingHome() {
             Chaque mois, deux temps forts entre le 10 et le 20, avec une
             récurrence hebdomadaire sur les mercredis. Horaires indicatifs :{" "}
             <strong className="text-white">18h – 20h</strong> (sous réserve de
-            confirmation IPMD).
+            confirmation).
           </p>
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {ANNUAL_AGENDA.map((m) => (
@@ -1537,12 +1695,12 @@ export default function UltraJobsMarketingHome() {
               Contact & réservation
             </p>
             <h2
-              className={`${heading} text-3xl font-extrabold leading-tight text-white md:text-5xl md:leading-tight`}
+              className={`${heading} text-3xl font-extrabold leading-tight text-white md:text-4xl`}
             >
               Parlez-nous de votre projet.
             </h2>
             <p className="mt-6 text-sm leading-relaxed text-[#D9D9D9]/78 md:text-base">
-              L’équipe IPMD traite les demandes sous 72h ouvrables. Vous pouvez
+              L’équipe UltraJobs traite les demandes sous 72h ouvrables. Vous pouvez
               aussi joindre directement les lignes ci-dessous.
             </p>
             <ul className="mt-10 space-y-3 text-sm">
@@ -1573,19 +1731,76 @@ export default function UltraJobsMarketingHome() {
             <p className={`${heading} mb-6 text-sm font-bold text-white`}>
               Formulaire principal — réservation
             </p>
-            {contactSent ? (
-              <p className="text-sm text-[#D9D9D9]/80">
-                Merci. Connectez ce formulaire à votre API (Xano) pour
-                enregistrer les données. Aucun envoi réel depuis ce prototype.
-              </p>
-            ) : (
-              <form
-                className="grid gap-4"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setContactSent(true);
-                }}
+            {contactFeedback ? (
+              <div
+                className={`mb-6 rounded-xl border px-4 py-3 text-sm leading-relaxed ${
+                  contactFeedback.kind === "success"
+                    ? "border-green-500/30 bg-green-500/10 text-green-200"
+                    : "border-red-500/30 bg-red-500/10 text-red-200"
+                }`}
+                role="status"
+                aria-live="polite"
               >
+                {contactFeedback.message.includes("admission@ultrajobs.pro") ? (
+                  <>
+                    {"Impossible d’enregistrer votre demande pour le moment. Réessayez plus tard ou contactez "}
+                    <a
+                      className="underline underline-offset-2"
+                      href="mailto:admission@ultrajobs.pro"
+                    >
+                      admission@ultrajobs.pro
+                    </a>
+                    {"."}
+                  </>
+                ) : (
+                  contactFeedback.message
+                )}
+              </div>
+            ) : null}
+            <form
+              className="grid gap-5"
+              action={contactFormAction}
+              onBlurCapture={(e) => {
+                const t = e.target;
+                if (
+                  !(t instanceof HTMLInputElement) &&
+                  !(t instanceof HTMLSelectElement) &&
+                  !(t instanceof HTMLTextAreaElement)
+                ) {
+                  return;
+                }
+                const target = t;
+                if (!target?.name) return;
+                const required = "required" in target && target.required;
+                let msg: string | undefined;
+                if (required && String(target.value ?? "").trim() === "") {
+                  msg = "Champ requis.";
+                } else if (target.name === "email" && target.value && !target.validity.valid) {
+                  msg = "Adresse e-mail invalide.";
+                }
+                setContactClientErrors((s) => ({ ...s, [target.name]: msg }));
+              }}
+              onChangeCapture={(e) => {
+                const t = e.target;
+                if (
+                  !(t instanceof HTMLInputElement) &&
+                  !(t instanceof HTMLSelectElement) &&
+                  !(t instanceof HTMLTextAreaElement)
+                ) {
+                  return;
+                }
+                const target = t;
+                if (!target?.name) return;
+                const required = "required" in target && target.required;
+                let msg: string | undefined;
+                if (required && String(target.value ?? "").trim() === "") {
+                  msg = "Champ requis.";
+                } else if (target.name === "email" && target.value && !target.validity.valid) {
+                  msg = "Adresse e-mail invalide.";
+                }
+                setContactClientErrors((s) => ({ ...s, [target.name]: msg }));
+              }}
+            >
                 <div>
                   <span className={lbl}>Parcours visé</span>
                   <div className="flex flex-wrap gap-2">
@@ -1616,35 +1831,146 @@ export default function UltraJobsMarketingHome() {
                     ))}
                   </div>
                 </div>
+                <input type="hidden" name="topic" value={contactTrack === "UltraBootcamps" ? "bootcamps" : contactTrack === "UltraJobs Hub" ? "hub" : "travel"} />
                 <div>
                   <label className={lbl} htmlFor="c-civ">
                     Civilité *
                   </label>
-                  <select id="c-civ" className={sel} required>
+                  <select id="c-civ" name="civilite" className={sel} required>
                     <option value="">Sélectionner</option>
                     <option value="M">M.</option>
                     <option value="Mme">Mme</option>
                   </select>
+                  <p className={hint}>Choisissez votre civilité.</p>
+                  {contactFormState.fieldErrors.civilite || contactClientErrors.civilite ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.civilite ?? contactClientErrors.civilite}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className={lbl} htmlFor="c-nom">
-                      Nom *
+                    <label className={lbl} htmlFor="c-firstname">
+                      Prénom *
                     </label>
-                    <input id="c-nom" className={inp} required />
+                    <input
+                      id="c-firstname"
+                      name="prenom"
+                      className={inp}
+                      required
+                      placeholder="Votre prénom"
+                      autoComplete="given-name"
+                    />
+                    <p className={hint}>Indiquez votre prénom.</p>
+                    {contactFormState.fieldErrors.prenom || contactClientErrors.prenom ? (
+                      <p className="mt-2 text-sm text-red-300">
+                        {contactFormState.fieldErrors.prenom ?? contactClientErrors.prenom}
+                      </p>
+                    ) : null}
                   </div>
                   <div>
-                    <label className={lbl} htmlFor="c-pre">
-                      Prénoms *
+                    <label className={lbl} htmlFor="c-lastname">
+                      Nom *
                     </label>
-                    <input id="c-pre" className={inp} required />
+                    <input
+                      id="c-lastname"
+                      name="nom_de_famille"
+                      className={inp}
+                      required
+                      placeholder="Votre nom"
+                      autoComplete="family-name"
+                    />
+                    <p className={hint}>Indiquez votre nom de famille.</p>
+                    {contactFormState.fieldErrors.nom_de_famille || contactClientErrors.nom_de_famille ? (
+                      <p className="mt-2 text-sm text-red-300">
+                        {contactFormState.fieldErrors.nom_de_famille ??
+                          contactClientErrors.nom_de_famille}
+                      </p>
+                    ) : null}
                   </div>
+                </div>
+                <div>
+                  <span className={lbl}>Date de naissance *</span>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="sr-only" htmlFor="c-bday">
+                        Jour de naissance
+                      </label>
+                      <select id="c-bday" name="birthDay" className={sel} required>
+                        <option value="">Jour</option>
+                        {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                      {contactFormState.fieldErrors.birthDay || contactClientErrors.birthDay ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.birthDay ?? contactClientErrors.birthDay}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <label className="sr-only" htmlFor="c-bmonth">
+                        Mois de naissance
+                      </label>
+                      <select id="c-bmonth" name="birthMonth" className={sel} required>
+                        <option value="">Mois</option>
+                        {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      {contactFormState.fieldErrors.birthMonth || contactClientErrors.birthMonth ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.birthMonth ?? contactClientErrors.birthMonth}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <label className="sr-only" htmlFor="c-byear">
+                        Année de naissance
+                      </label>
+                      <select id="c-byear" name="birthYear" className={sel} required>
+                        <option value="">Année</option>
+                        {Array.from(
+                          { length: 101 },
+                          (_, i) => String(new Date().getFullYear() - i),
+                        ).map((y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                      {contactFormState.fieldErrors.birthYear || contactClientErrors.birthYear ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.birthYear ?? contactClientErrors.birthYear}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className={hint}>Indiquez votre date de naissance (jour, mois, année).</p>
                 </div>
                 <div>
                   <label className={lbl} htmlFor="c-mail">
                     Email *
                   </label>
-                  <input id="c-mail" type="email" className={inp} required />
+                  <input
+                    id="c-mail"
+                    name="email"
+                    type="email"
+                    className={inp}
+                    required
+                    placeholder="vous@exemple.com"
+                    autoComplete="email"
+                  />
+                  <p className={hint}>Utilisez une adresse email que vous consultez souvent.</p>
+                  {contactFormState.fieldErrors.email || contactClientErrors.email ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.email ?? contactClientErrors.email}
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <label className={lbl} htmlFor="c-pays">
@@ -1652,6 +1978,7 @@ export default function UltraJobsMarketingHome() {
                   </label>
                   <select
                     id="c-pays"
+                    name="pays"
                     className={sel}
                     required
                     defaultValue="CI"
@@ -1662,68 +1989,217 @@ export default function UltraJobsMarketingHome() {
                       </option>
                     ))}
                   </select>
+                  <p className={hint}>Sélectionnez le pays où vous résidez actuellement.</p>
+                  {contactFormState.fieldErrors.pays || contactClientErrors.pays ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.pays ?? contactClientErrors.pays}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <PhoneDialFields
                     label="Téléphone *"
-                    dialName="cDialTel"
-                    numberName="cLocalTel"
+                    dialName="telephone_dial_code"
+                    numberName="telephone_local"
                     dialId="c-dial-tel"
                     numberId="c-num-tel"
                   />
-                  <PhoneDialFields
-                    label="WhatsApp *"
-                    dialName="cDialWa"
-                    numberName="cLocalWa"
-                    dialId="c-dial-wa"
-                    numberId="c-num-wa"
-                  />
                 </div>
+                <p className={hint}>Indiquez un numéro joignable (indicatif + numéro).</p>
+                {contactFormState.fieldErrors.telephone_dial_code ||
+                contactClientErrors.telephone_dial_code ? (
+                  <p className="-mt-2 text-sm text-red-300">
+                    {contactFormState.fieldErrors.telephone_dial_code ??
+                      contactClientErrors.telephone_dial_code}
+                  </p>
+                ) : null}
+                {contactFormState.fieldErrors.telephone_local || contactClientErrors.telephone_local ? (
+                  <p className="-mt-2 text-sm text-red-300">
+                    {contactFormState.fieldErrors.telephone_local ?? contactClientErrors.telephone_local}
+                  </p>
+                ) : null}
                 {contactTrack !== "TravelBootcamps" ? (
                   <>
-                    <div>
-                      <label className={lbl} htmlFor="c-fmt">
-                        Format souhaité *
-                      </label>
-                      <select id="c-fmt" className={sel} required>
-                        <option value="">Sélectionner</option>
-                        <option>En ligne (live)</option>
-                        <option>Présentiel premium</option>
-                        <option>Hybride</option>
-                        <option>VIP</option>
-                        <option>Équipe</option>
-                      </select>
-                    </div>
                     <div>
                       <label className={lbl} htmlFor="c-hor">
                         Horaire souhaité *
                       </label>
-                      <select id="c-hor" className={sel} required>
+                      <select
+                        id="c-hor"
+                        name="schedule_preference"
+                        className={sel}
+                        required
+                      >
                         <option value="">Sélectionner</option>
-                        <option>Matin : 09h – 12h</option>
-                        <option>Après-midi : 13h – 15h</option>
-                        <option>Journée : 09h – 15h</option>
-                        <option>Soir : 18h – 21h</option>
+                        <option value="morning">Matin : 09h – 12h</option>
+                        <option value="afternoon">Après-midi : 13h – 15h</option>
+                        <option value="full_day">Journée : 09h – 15h</option>
+                        <option value="evening">Soir : 18h – 21h</option>
                       </select>
+                      <p className={hint}>Choisissez le créneau qui vous convient le mieux.</p>
+                      {contactFormState.fieldErrors.schedule_preference ||
+                      contactClientErrors.schedule_preference ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.schedule_preference ??
+                            contactClientErrors.schedule_preference}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <label className={lbl} htmlFor="c-fmt">
+                        Format souhaité *
+                      </label>
+                      <select
+                        id="c-fmt"
+                        name="preference_de_format"
+                        className={sel}
+                        required
+                      >
+                        <option value="">Sélectionner</option>
+                        <option value="distance">En ligne (live)</option>
+                        <option value="presentiel">Présentiel premium</option>
+                        <option value="hybride">Hybride</option>
+                        <option value="vip">VIP</option>
+                      </select>
+                      <p className={hint}>Choisissez le format d’accompagnement souhaité.</p>
+                      {contactFormState.fieldErrors.preference_de_format ||
+                      contactClientErrors.preference_de_format ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.preference_de_format ??
+                            contactClientErrors.preference_de_format}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <label className={lbl} htmlFor="c-message">
+                        Message
+                      </label>
+                      <textarea
+                        id="c-message"
+                        name="message"
+                        className={inp}
+                        rows={4}
+                        placeholder="Optionnel — décrivez votre objectif, votre disponibilité, votre contexte…"
+                      />
+                      <p className={hint}>Optionnel : précisez votre objectif et votre contexte.</p>
+                      {contactFormState.fieldErrors.message ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {contactFormState.fieldErrors.message}
+                        </p>
+                      ) : null}
                     </div>
                   </>
+                ) : null}
+                {contactTrack === "TravelBootcamps" ? (
+                  <div>
+                    <label className={lbl} htmlFor="c-message-travel">
+                      Message
+                    </label>
+                    <textarea
+                      id="c-message-travel"
+                      name="message"
+                      className={inp}
+                      rows={4}
+                      placeholder="Optionnel — décrivez votre objectif, votre disponibilité, votre contexte…"
+                    />
+                    <p className={hint}>Optionnel : précisez votre projet et vos attentes.</p>
+                    {contactFormState.fieldErrors.message ? (
+                      <p className="mt-2 text-sm text-red-300">
+                        {contactFormState.fieldErrors.message}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
                 <div>
                   <label className={lbl} htmlFor="c-prog">
                     Programme choisi *
                   </label>
-                  <input id="c-prog" className={inp} required placeholder="Ex. Specialist, Hub Manager…" />
+                  <input
+                    id="c-prog"
+                    name="programme"
+                    className={inp}
+                    required
+                    placeholder="Ex. Specialist, Hub Manager…"
+                  />
+                  <p className={hint}>Indiquez le programme ou l’offre qui vous intéresse.</p>
+                  {contactFormState.fieldErrors.programme || contactClientErrors.programme ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.programme ?? contactClientErrors.programme}
+                    </p>
+                  ) : null}
                 </div>
-                <CguAcceptance accent={ACCENT} name="acceptCguContact" />
+                <div>
+                  <label className={lbl} htmlFor="c-bootcamp">
+                    Bootcamp *
+                  </label>
+                  <input
+                    id="c-bootcamp"
+                    name="bootcamp"
+                    className={inp}
+                    required
+                    placeholder="Ex. Data, IA, Hub…"
+                  />
+                  <p className={hint}>Indiquez le bootcamp concerné.</p>
+                  {contactFormState.fieldErrors.bootcamp || contactClientErrors.bootcamp ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.bootcamp ?? contactClientErrors.bootcamp}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className={lbl} htmlFor="c-langue">
+                    Langue du certificat *
+                  </label>
+                  <select
+                    id="c-langue"
+                    name="langue_certificat"
+                    className={sel}
+                    required
+                    defaultValue={"fr"}
+                  >
+                    {PROGRAM_LANGUAGE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className={hint}>Choisissez la langue du certificat.</p>
+                  {contactFormState.fieldErrors.langue_certificat ||
+                  contactClientErrors.langue_certificat ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {contactFormState.fieldErrors.langue_certificat ??
+                        contactClientErrors.langue_certificat}
+                    </p>
+                  ) : null}
+                </div>
+                <CguAcceptance accent={ACCENT} name="conditions_acceptees" />
+                {contactFormState.fieldErrors.conditions_acceptees ||
+                contactClientErrors.conditions_acceptees ? (
+                  <p className="-mt-2 text-sm text-red-300">
+                    {contactFormState.fieldErrors.conditions_acceptees ??
+                      contactClientErrors.conditions_acceptees ??
+                      "Vous devez accepter les CGU."}
+                  </p>
+                ) : null}
                 <button
                   type="submit"
-                  className="rounded-xl py-3.5 text-sm font-semibold text-white"
+                  disabled={isContactPending}
+                  className="flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-50"
                   style={{ backgroundColor: ACCENT }}
                 >
-                  Envoyer la demande
+                  {isContactPending ? (
+                    <>
+                      <span
+                        className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                        aria-hidden
+                      />
+                      Envoi en cours...
+                    </>
+                  ) : (
+                    "Envoyer"
+                  )}
                 </button>
-              </form>
-            )}
+            </form>
           </div>
         </div>
       </Reveal>
@@ -1733,7 +2209,7 @@ export default function UltraJobsMarketingHome() {
           <div>
             <Logo />
             <p className="mt-3 text-sm leading-relaxed text-[#D9D9D9]/60">
-              Bootcamps, Hub, travel & agenda annuel — parcours premium IPMD.
+              Bootcamps, Hub, travel & agenda annuel.
             </p>
           </div>
           <div>
@@ -1793,12 +2269,67 @@ export default function UltraJobsMarketingHome() {
                   Contact
                 </button>
               </li>
+              <li className="pt-2">
+                <p className={`${heading} text-xs font-bold uppercase tracking-wider text-white`}>
+                  Réseaux
+                </p>
+              </li>
+              <li>
+                <a
+                  className="hover:text-white"
+                  href="https://www.facebook.com/jobsultra"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Facebook
+                </a>
+              </li>
+              <li>
+                <a
+                  className="hover:text-white"
+                  href="https://www.linkedin.com/company/ultra-jobs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  LinkedIn
+                </a>
+              </li>
+              <li>
+                <a
+                  className="hover:text-white"
+                  href="https://www.youtube.com/@UltraJobsPro"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  YouTube
+                </a>
+              </li>
             </ul>
           </div>
           <div className="text-sm text-[#D9D9D9]/55">
-            <p className={`${heading} font-bold text-white`}>IPMD</p>
-            <p className="mt-3">© IPMD</p>
+            <p className={`${heading} font-bold text-white`}>UltraJobs</p>
+            <p className="mt-3">© UltraJobs</p>
             <p className="mt-1 text-xs">Abidjan, Côte d’Ivoire</p>
+            <div className="mt-4 space-y-1.5 text-sm">
+              <a
+                className="block hover:text-white"
+                href="tel:+2250566950808"
+              >
+                (+225) 05 66 95 08 08
+              </a>
+              <a
+                className="block hover:text-white"
+                href="tel:+2250708190791"
+              >
+                (+225) 07 08 19 07 91
+              </a>
+              <a
+                className="block hover:text-white"
+                href="mailto:hello@ultrajobs.pro"
+              >
+                hello@ultrajobs.pro
+              </a>
+            </div>
           </div>
         </div>
       </footer>
@@ -1817,6 +2348,7 @@ export default function UltraJobsMarketingHome() {
               openAdmission(
                 "UltraBootcamps",
                 `Applications — ${applicationGroup} — ${formation.name}`,
+                { bootcampScope: "applications" },
               );
             } else if (
               (level === "ecosystem" || level === "langues") &&
@@ -1825,6 +2357,7 @@ export default function UltraJobsMarketingHome() {
               openAdmission(
                 "UltraBootcamps",
                 `${applicationGroup} — ${formation.name}`,
+                { bootcampScope: "langues", bootcampList: "langues" },
               );
             } else {
               openFormationAdmission(level, formation);
@@ -1846,6 +2379,7 @@ export default function UltraJobsMarketingHome() {
             openAdmission(
               "UltraBootcamps",
               incubationProgramme.formation.name,
+              { bootcampScope: "all" },
             );
           }}
         />
@@ -1858,6 +2392,8 @@ export default function UltraJobsMarketingHome() {
           initialFamily={admissionOpen.family}
           initialBootcamp={admissionOpen.bootcamp}
           bootcampList={admissionOpen.bootcampList}
+          bootcampScope={admissionOpen.bootcampScope}
+          lockFamily={admissionOpen.lockFamily}
           onClose={() => setAdmissionOpen(null)}
         />
       ) : null}
@@ -1881,6 +2417,8 @@ function AdmissionModal({
   initialFamily,
   initialBootcamp,
   bootcampList,
+  bootcampScope,
+  lockFamily,
   onClose,
 }: {
   heading: string;
@@ -1888,16 +2426,78 @@ function AdmissionModal({
   initialFamily: ProgrammeFamily;
   initialBootcamp?: string;
   bootcampList: "all" | "langues";
+  bootcampScope: BootcampScope;
+  lockFamily: boolean;
   onClose: () => void;
 }) {
-  const [sent, setSent] = useState(false);
   const [family, setFamily] = useState<ProgrammeFamily>(initialFamily);
   const showFormatHoraire = family !== "TravelBootcamps";
+  const [selectedBootcamp, setSelectedBootcamp] = useState<string>(
+    initialBootcamp ?? "",
+  );
+  const [admissionClientErrors, setAdmissionClientErrors] = useState<
+    Record<string, string | undefined>
+  >({});
+  const [admissionFeedback, setAdmissionFeedback] = useState<FormFeedback | null>(
+    null,
+  );
+  const [admissionFormState, admissionFormAction, isAdmissionPending] = useActionState(
+    submitAdmissionAction,
+    { ok: false, message: "", fieldErrors: {} }
+  );
+
+  useEffect(() => {
+    if (!admissionFormState.message) return;
+
+    const hasFieldErrors = Object.values(admissionFormState.fieldErrors ?? {}).some(
+      Boolean,
+    );
+
+    if (admissionFormState.ok) {
+      setAdmissionFeedback({
+        kind: "success",
+        message:
+          "Votre demande a bien été enregistrée. Nous vous contacterons dans un délai de 24h. Veuillez consulter régulièrement votre email.",
+      });
+    } else {
+      setAdmissionFeedback({
+        kind: "error",
+        message:
+          admissionFormState.message ||
+          "Impossible d’enregistrer votre demande pour le moment. Réessayez plus tard ou contactez admission@ultrajobs.pro.",
+      });
+    }
+
+    const t = window.setTimeout(() => setAdmissionFeedback(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [
+    admissionFormState.ok,
+    admissionFormState.message,
+    admissionFormState.fieldErrors,
+  ]);
+
+  useEffect(() => {
+    if (admissionFormState.ok) return;
+    const fieldErrors = admissionFormState.fieldErrors ?? {};
+    const entries = Object.entries(fieldErrors).filter(([, v]) => Boolean(v));
+    if (entries.length === 0) return;
+
+    const [firstKey] = entries[0] as [string, unknown];
+    const el = document.querySelector<HTMLElement>(
+      `[name="${CSS.escape(firstKey)}"]`,
+    );
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    if ("focus" in el) (el as HTMLElement).focus();
+  }, [admissionFormState.ok, admissionFormState.fieldErrors]);
 
   useEffect(() => {
     setFamily(initialFamily);
-    setSent(false);
   }, [initialFamily]);
+
+  useEffect(() => {
+    setSelectedBootcamp(initialBootcamp ?? "");
+  }, [initialBootcamp]);
 
   return (
     <div
@@ -1929,109 +2529,361 @@ function AdmissionModal({
         <p className="mt-2 text-sm text-[#D9D9D9]/65">
           UltraBootcamps · UltraJobs Hub · TravelBootcamps
         </p>
-        {sent ? (
-          <p className="mt-6 text-sm text-[#D9D9D9]/80">
-            Demande prête à être enregistrée — branchez l’API backend.
-          </p>
-        ) : (
-          <form
-            className="mt-6 grid max-h-[70vh] gap-4 overflow-y-auto pr-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSent(true);
-            }}
+        {admissionFeedback ? (
+          <div
+            className={`mt-6 rounded-xl border px-4 py-3 text-sm leading-relaxed ${
+              admissionFeedback.kind === "success"
+                ? "border-green-500/30 bg-green-500/10 text-green-200"
+                : "border-red-500/30 bg-red-500/10 text-red-200"
+            }`}
+            role="status"
+            aria-live="polite"
           >
-            <div>
-              <label className={lbl} htmlFor="a-family">
-                Programme souhaité *
-              </label>
-              <select
-                id="a-family"
-                name="programme"
-                className={sel}
-                required
-                value={family}
-                onChange={(e) =>
-                  setFamily(e.target.value as ProgrammeFamily)
-                }
-              >
-                <option value="UltraBootcamps">UltraBootcamps</option>
-                <option value="UltraJobs Hub">UltraJobs Hub</option>
-                <option value="TravelBootcamps">TravelBootcamps</option>
-              </select>
+            {admissionFeedback.message.includes("admission@ultrajobs.pro") ? (
+              <>
+                {"Impossible d’enregistrer votre demande pour le moment. Réessayez plus tard ou contactez "}
+                <a
+                  className="underline underline-offset-2"
+                  href="mailto:admission@ultrajobs.pro"
+                >
+                  admission@ultrajobs.pro
+                </a>
+                {"."}
+              </>
+            ) : (
+              admissionFeedback.message
+            )}
+          </div>
+        ) : null}
+        <form
+          className="mt-6 grid max-h-[70vh] gap-5 overflow-y-auto pr-1"
+          action={admissionFormAction}
+          onBlurCapture={(e) => {
+            const t = e.target;
+            if (
+              !(t instanceof HTMLInputElement) &&
+              !(t instanceof HTMLSelectElement) &&
+              !(t instanceof HTMLTextAreaElement)
+            ) {
+              return;
+            }
+            const target = t;
+            if (!target?.name) return;
+            const required = "required" in target && target.required;
+            let msg: string | undefined;
+            if (target.name === "conditions_acceptees") {
+              const checked =
+                target instanceof HTMLInputElement ? target.checked : Boolean(target.value);
+              msg = checked ? undefined : "Vous devez accepter les CGU.";
+            } else if (required && String(target.value ?? "").trim() === "") {
+              msg = "Champ requis.";
+            } else if (target.name === "email" && target.value && !target.validity.valid) {
+              msg = "Adresse e-mail invalide.";
+            }
+            setAdmissionClientErrors((s) => ({ ...s, [target.name]: msg }));
+          }}
+          onChangeCapture={(e) => {
+            const t = e.target;
+            if (
+              !(t instanceof HTMLInputElement) &&
+              !(t instanceof HTMLSelectElement) &&
+              !(t instanceof HTMLTextAreaElement)
+            ) {
+              return;
+            }
+            const target = t;
+            if (!target?.name) return;
+            const required = "required" in target && target.required;
+            let msg: string | undefined;
+            if (target.name === "conditions_acceptees") {
+              const checked =
+                target instanceof HTMLInputElement ? target.checked : Boolean(target.value);
+              msg = checked ? undefined : "Vous devez accepter les CGU.";
+            } else if (required && String(target.value ?? "").trim() === "") {
+              msg = "Champ requis.";
+            } else if (target.name === "email" && target.value && !target.validity.valid) {
+              msg = "Adresse e-mail invalide.";
+            }
+            setAdmissionClientErrors((s) => ({ ...s, [target.name]: msg }));
+          }}
+        >
+            <input
+              type="hidden"
+              name="topic"
+              value={
+                family === "UltraBootcamps"
+                  ? "bootcamps"
+                  : family === "UltraJobs Hub"
+                    ? "hub"
+                    : "travel"
+              }
+            />
+            <div className="rounded-2xl border border-white/10 bg-black/10 p-4">
+              <div className="grid gap-4 md:grid-cols-3">
+                <div>
+                  {lockFamily ? (
+                    <>
+                      <span className={lbl}>Programme souhaité *</span>
+                      <input type="hidden" name="programme" value={family} />
+                      <div className={sel} aria-readonly>
+                        {family}
+                      </div>
+                      <p className={hint}>Section sélectionnée.</p>
+                    </>
+                  ) : (
+                    <>
+                      <label className={lbl} htmlFor="a-family">
+                        Programme souhaité *
+                      </label>
+                      <select
+                        id="a-family"
+                        name="programme"
+                        className={sel}
+                        required
+                        value={family}
+                        onChange={(e) => {
+                          setFamily(e.target.value as ProgrammeFamily);
+                          setSelectedBootcamp("");
+                        }}
+                      >
+                        <option value="UltraBootcamps">UltraBootcamps</option>
+                        <option value="UltraJobs Hub">UltraJobs Hub</option>
+                        <option value="TravelBootcamps">TravelBootcamps</option>
+                      </select>
+                      <p className={hint}>
+                        Sélectionnez la gamme UltraJobs qui vous intéresse.
+                      </p>
+                      {admissionFormState.fieldErrors.programme ||
+                      admissionClientErrors.programme ? (
+                        <p className="mt-2 text-sm text-red-300">
+                          {admissionFormState.fieldErrors.programme ??
+                            admissionClientErrors.programme}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+                <div>
+                  <label className={lbl} htmlFor="a-bc">
+                    Bootcamp *
+                  </label>
+                  <select
+                    id="a-bc"
+                    name="bootcamp"
+                    className={sel}
+                    required
+                    value={selectedBootcamp}
+                    onChange={(e) => setSelectedBootcamp(e.target.value)}
+                  >
+                    <option value="">Sélectionner</option>
+                    {getAdmissionBootcampLabelsForScope(
+                      bootcampList === "langues" ? "langues" : bootcampScope,
+                    ).map((label) => (
+                      <option key={label} value={label}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className={hint}>Sélectionnez le bootcamp précis visé.</p>
+                  {admissionFormState.fieldErrors.bootcamp ||
+                  admissionClientErrors.bootcamp ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.bootcamp ??
+                        admissionClientErrors.bootcamp}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className={lbl} htmlFor="a-program-lang">
+                    Langue du programme *
+                  </label>
+                  <select
+                    id="a-program-lang"
+                    name="langue_certificat"
+                    className={sel}
+                    required
+                    defaultValue={"fr"}
+                  >
+                    {PROGRAM_LANGUAGE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className={hint}>Choisissez la langue souhaitée pour votre parcours.</p>
+                  {admissionFormState.fieldErrors.langue_certificat ||
+                  admissionClientErrors.langue_certificat ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.langue_certificat ??
+                        admissionClientErrors.langue_certificat}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="mt-4">
+                {(() => {
+                  if (!selectedBootcamp) return null;
+                  const resolved = resolveProgrammeDetailsFromBootcampLabel(selectedBootcamp);
+                  if (!resolved) return null;
+                  const d = getProgrammeDetails(resolved.level, resolved.formation);
+                  return (
+                    <div className="rounded-xl border border-white/10 bg-[#1E1E22] p-4">
+                      <p className="text-xs font-bold uppercase tracking-widest text-[#D9D9D9]/60">
+                        Aperçu du programme
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-white">
+                        {resolved.formation.name}
+                      </p>
+                      <p className="mt-3 text-sm text-[#D9D9D9]/80">
+                        {d.objectifGeneral}
+                      </p>
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
             <div>
               <label className={lbl} htmlFor="a-civ">
                 Civilité *
               </label>
-              <select id="a-civ" className={sel} required>
+              <select id="a-civ" name="civilite" className={sel} required>
                 <option value="">Sélectionner</option>
-                <option>M.</option>
-                <option>Mme</option>
+                <option value="M">M.</option>
+                <option value="Mme">Mme</option>
               </select>
+              <p className={hint}>Choisissez votre civilité.</p>
+              {admissionFormState.fieldErrors.civilite || admissionClientErrors.civilite ? (
+                <p className="mt-2 text-sm text-red-300">
+                  {admissionFormState.fieldErrors.civilite ?? admissionClientErrors.civilite}
+                </p>
+              ) : null}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className={lbl} htmlFor="a-nom">
-                  Nom *
+                <label className={lbl} htmlFor="a-firstname">
+                  Prénom *
                 </label>
-                <input id="a-nom" className={inp} required />
+                <input
+                  id="a-firstname"
+                  name="prenom"
+                  className={inp}
+                  required
+                  placeholder="Votre prénom"
+                  autoComplete="given-name"
+                />
+                <p className={hint}>Indiquez votre prénom.</p>
+                {admissionFormState.fieldErrors.prenom || admissionClientErrors.prenom ? (
+                  <p className="mt-2 text-sm text-red-300">
+                    {admissionFormState.fieldErrors.prenom ?? admissionClientErrors.prenom}
+                  </p>
+                ) : null}
               </div>
               <div>
-                <label className={lbl} htmlFor="a-pre">
-                  Prénoms *
+                <label className={lbl} htmlFor="a-lastname">
+                  Nom *
                 </label>
-                <input id="a-pre" className={inp} required />
+                <input
+                  id="a-lastname"
+                  name="nom_de_famille"
+                  className={inp}
+                  required
+                  placeholder="Votre nom"
+                  autoComplete="family-name"
+                />
+                <p className={hint}>Indiquez votre nom de famille.</p>
+                {admissionFormState.fieldErrors.nom_de_famille ||
+                admissionClientErrors.nom_de_famille ? (
+                  <p className="mt-2 text-sm text-red-300">
+                    {admissionFormState.fieldErrors.nom_de_famille ??
+                      admissionClientErrors.nom_de_famille}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div>
               <span className={lbl}>Date de naissance *</span>
-              <div className="grid grid-cols-3 gap-2">
-                <select className={sel} required aria-label="Jour">
-                  <option value="">Jour</option>
-                  {DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select className={sel} required aria-label="Mois">
-                  <option value="">Mois</option>
-                  {MONTHS_BIRTH.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select className={sel} required aria-label="Année">
-                  <option value="">Année</option>
-                  {YEARS_BIRTH.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="sr-only" htmlFor="a-bday">
+                    Jour de naissance
+                  </label>
+                  <select id="a-bday" name="birthDay" className={sel} required>
+                    <option value="">Jour</option>
+                    {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  {admissionFormState.fieldErrors.birthDay || admissionClientErrors.birthDay ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.birthDay ?? admissionClientErrors.birthDay}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className="sr-only" htmlFor="a-bmonth">
+                    Mois de naissance
+                  </label>
+                  <select id="a-bmonth" name="birthMonth" className={sel} required>
+                    <option value="">Mois</option>
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  {admissionFormState.fieldErrors.birthMonth || admissionClientErrors.birthMonth ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.birthMonth ??
+                        admissionClientErrors.birthMonth}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className="sr-only" htmlFor="a-byear">
+                    Année de naissance
+                  </label>
+                  <select id="a-byear" name="birthYear" className={sel} required>
+                    <option value="">Année</option>
+                    {Array.from(
+                      { length: 101 },
+                      (_, i) => String(new Date().getFullYear() - i),
+                    ).map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                  {admissionFormState.fieldErrors.birthYear || admissionClientErrors.birthYear ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.birthYear ?? admissionClientErrors.birthYear}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-            </div>
-            <div>
-              <label className={lbl} htmlFor="a-fn">
-                Fonction *
-              </label>
-              <select id="a-fn" className={sel} required>
-                <option value="">Sélectionner</option>
-                <option>Dirigeant / CEO</option>
-                <option>Manager</option>
-                <option>Consultant</option>
-                <option>Freelance</option>
-                <option>Étudiant</option>
-                <option>Autre</option>
-              </select>
+              <p className={hint}>Indiquez votre date de naissance (jour, mois, année).</p>
             </div>
             <div>
               <label className={lbl} htmlFor="a-mail">
                 Email *
               </label>
-              <input id="a-mail" type="email" className={inp} required />
+              <input
+                id="a-mail"
+                name="email"
+                type="email"
+                className={inp}
+                required
+                placeholder="vous@exemple.com"
+                autoComplete="email"
+              />
+              <p className={hint}>Utilisez une adresse email valide pour être recontacté.</p>
+              {admissionFormState.fieldErrors.email || admissionClientErrors.email ? (
+                <p className="mt-2 text-sm text-red-300">
+                  {admissionFormState.fieldErrors.email ?? admissionClientErrors.email}
+                </p>
+              ) : null}
             </div>
             <div>
               <label className={lbl} htmlFor="a-pays">
@@ -2039,7 +2891,7 @@ function AdmissionModal({
               </label>
               <select
                 id="a-pays"
-                name="country"
+                name="pays"
                 className={sel}
                 required
                 defaultValue="CI"
@@ -2050,105 +2902,159 @@ function AdmissionModal({
                   </option>
                 ))}
               </select>
+              <p className={hint}>Choisissez votre pays de résidence actuel.</p>
+              {admissionFormState.fieldErrors.pays || admissionClientErrors.pays ? (
+                <p className="mt-2 text-sm text-red-300">
+                  {admissionFormState.fieldErrors.pays ?? admissionClientErrors.pays}
+                </p>
+              ) : null}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <PhoneDialFields
-                label="Mobile *"
-                dialName="phoneDialMobile"
-                numberName="phoneLocalMobile"
+                label="Téléphone *"
+                dialName="telephone_dial_code"
+                numberName="telephone_local"
                 dialId="a-dial-mob"
                 numberId="a-num-mob"
               />
               <PhoneDialFields
-                label="WhatsApp *"
-                dialName="phoneDialWa"
-                numberName="phoneLocalWa"
+                label="WhatsApp (facultatif)"
+                dialName="whatsapp_dial_code"
+                numberName="whatsapp_local"
                 dialId="a-dial-wa"
                 numberId="a-num-wa"
+                required={false}
               />
             </div>
-            <div>
-              <label className={lbl} htmlFor="a-bc">
-                Bootcamp *
-              </label>
-              <select
-                id="a-bc"
-                name="bootcamp"
-                className={sel}
-                required
-                defaultValue={initialBootcamp ?? ""}
-              >
-                <option value="">Sélectionner</option>
-                {(bootcampList === "langues"
-                  ? getAdmissionLanguesBootcampLabels()
-                  : getAdmissionBootcampLabels()
-                ).map((label) => (
-                  <option key={label} value={label}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={lbl} htmlFor="a-program-lang">
-                Langue du programme *
-              </label>
-              <select
-                id="a-program-lang"
-                name="programLanguage"
-                className={sel}
-                required
-                defaultValue=""
-              >
-                <option value="" disabled>
-                  Sélectionner
-                </option>
-                {PROGRAM_LANGUAGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <p className={hint}>Indiquez un numéro joignable (indicatif + numéro).</p>
+            {admissionFormState.fieldErrors.telephone_dial_code ||
+            admissionClientErrors.telephone_dial_code ? (
+              <p className="-mt-2 text-sm text-red-300">
+                {admissionFormState.fieldErrors.telephone_dial_code ??
+                  admissionClientErrors.telephone_dial_code}
+              </p>
+            ) : null}
+            {admissionFormState.fieldErrors.telephone_local || admissionClientErrors.telephone_local ? (
+              <p className="-mt-2 text-sm text-red-300">
+                {admissionFormState.fieldErrors.telephone_local ??
+                  admissionClientErrors.telephone_local}
+              </p>
+            ) : null}
             {showFormatHoraire ? (
               <>
-                <div>
-                  <label className={lbl} htmlFor="a-format">
-                    Format *
-                  </label>
-                  <select id="a-format" className={sel} required>
-                    <option value="">Sélectionner</option>
-                    <option>En ligne (live)</option>
-                    <option>Présentiel premium</option>
-                    <option>Hybride</option>
-                    <option>VIP</option>
-                    <option>Équipe</option>
-                  </select>
-                </div>
                 <div>
                   <label className={lbl} htmlFor="a-hor">
                     Horaire souhaité *
                   </label>
-                  <select id="a-hor" className={sel} required>
+                  <select
+                    id="a-hor"
+                    name="schedule_preference"
+                    className={sel}
+                    required
+                  >
                     <option value="">Sélectionner</option>
-                    <option>Matin : 09h – 12h</option>
-                    <option>Après-midi : 13h – 15h</option>
-                    <option>Journée : 09h – 15h</option>
-                    <option>Soir : 18h – 21h</option>
+                    <option value="morning">Matin : 09h – 12h</option>
+                    <option value="afternoon">Après-midi : 13h – 15h</option>
+                    <option value="full_day">Journée : 09h – 15h</option>
+                    <option value="evening">Soir : 18h – 21h</option>
                   </select>
+                  <p className={hint}>Choisissez le créneau qui vous convient.</p>
+                  {admissionFormState.fieldErrors.schedule_preference ||
+                  admissionClientErrors.schedule_preference ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.schedule_preference ??
+                        admissionClientErrors.schedule_preference}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className={lbl} htmlFor="a-format">
+                    Format *
+                  </label>
+                  <select id="a-format" name="preference_de_format" className={sel} required>
+                    <option value="">Sélectionner</option>
+                    <option value="distance">En ligne (live)</option>
+                    <option value="presentiel">Présentiel premium</option>
+                    <option value="hybride">Hybride</option>
+                    <option value="vip">VIP</option>
+                  </select>
+                  <p className={hint}>Choisissez le format d’accompagnement.</p>
+                  {admissionFormState.fieldErrors.preference_de_format ||
+                  admissionClientErrors.preference_de_format ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.preference_de_format ??
+                        admissionClientErrors.preference_de_format}
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className={lbl} htmlFor="a-message">
+                    Message
+                  </label>
+                  <textarea
+                    id="a-message"
+                    name="message"
+                    className={inp}
+                    rows={4}
+                    placeholder="Optionnel — décrivez votre objectif, votre disponibilité, votre contexte…"
+                  />
+                  <p className={hint}>Optionnel : précisez votre objectif et vos attentes.</p>
+                  {admissionFormState.fieldErrors.message ? (
+                    <p className="mt-2 text-sm text-red-300">
+                      {admissionFormState.fieldErrors.message}
+                    </p>
+                  ) : null}
                 </div>
               </>
             ) : null}
-            <CguAcceptance accent={ACCENT} name="acceptCguAdmission" />
+            {!showFormatHoraire ? (
+              <div>
+                <label className={lbl} htmlFor="a-message-travel">
+                  Message
+                </label>
+                <textarea
+                  id="a-message-travel"
+                  name="message"
+                  className={inp}
+                  rows={4}
+                  placeholder="Optionnel — décrivez votre objectif, votre disponibilité, votre contexte…"
+                />
+                <p className={hint}>Optionnel : décrivez votre projet et votre contexte.</p>
+                {admissionFormState.fieldErrors.message ? (
+                  <p className="mt-2 text-sm text-red-300">
+                    {admissionFormState.fieldErrors.message}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            <CguAcceptance accent={ACCENT} name="conditions_acceptees" />
+            {admissionFormState.fieldErrors.conditions_acceptees ||
+            admissionClientErrors.conditions_acceptees ? (
+              <p className="-mt-2 text-sm text-red-300">
+                {admissionFormState.fieldErrors.conditions_acceptees ??
+                  admissionClientErrors.conditions_acceptees ??
+                  "Vous devez accepter les CGU."}
+              </p>
+            ) : null}
             <button
               type="submit"
-              className="rounded-xl py-3 text-sm font-semibold text-white"
+              disabled={isAdmissionPending}
+              className="flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: ACCENT }}
             >
-              Envoyer
+              {isAdmissionPending ? (
+                <>
+                  <span
+                    className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                    aria-hidden
+                  />
+                  Envoi en cours...
+                </>
+              ) : (
+                "Envoyer"
+              )}
             </button>
-          </form>
-        )}
+        </form>
       </div>
     </div>
   );
@@ -2229,9 +3135,14 @@ function EventParticipationModal({
           </div>
         ) : null}
         {sent ? (
-          <p className="mt-6 text-sm text-[#D9D9D9]/80">
-            Demande enregistrée côté interface — connecter Xano / email.
-          </p>
+          <div className="mt-6 space-y-2">
+            <p className="text-sm font-semibold text-green-400">
+              Formulaire envoyé avec succès.
+            </p>
+            <p className="text-sm text-[#D9D9D9]/80">
+              Merci. Nous revenons vers vous rapidement.
+            </p>
+          </div>
         ) : (
           <form
             className="mt-6 grid max-h-[58vh] gap-4 overflow-y-auto pr-1"
@@ -2395,7 +3306,7 @@ function EventParticipationModal({
                 ))}
               </select>
             </div>
-            <CguAcceptance accent={ACCENT} name="acceptCguEvent" />
+            <CguAcceptance accent={ACCENT} name="acceptCgu" />
             <button
               type="submit"
               className="rounded-xl py-3 text-sm font-semibold text-white"

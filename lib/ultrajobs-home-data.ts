@@ -393,6 +393,13 @@ export const SPECIALIST_FORMATIONS: BootcampFormation[] = SPECIALIST_NAMES.map(
   }),
 );
 
+SPECIALIST_FORMATIONS.push({
+  id: `sp-${SPECIALIST_NAMES.length}`,
+  name: "Droit du numérique & IA",
+  priceLabel: "345 000 FCFA",
+  hoursLabel: "30h",
+});
+
 const MANAGER_SPEC: { name: string }[] = [
   { name: "Management du marketing digital & des IA" },
   { name: "Management de la communication digitale & stratégie IA" },

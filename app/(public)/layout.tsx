@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Accueil — Bootcamps, Hub & international",
   description:
-    "UltraJobs : accélérez votre carrière sur les marchés internationaux. Bootcamps premium, Hub, travel et agenda événements — IPMD Abidjan.",
+    "UltraJobs : accélérez votre carrière sur les marchés internationaux. Bootcamps premium, Hub, travel et agenda événements.",
   openGraph: {
     title: "UltraJobs",
     description:

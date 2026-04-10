@@ -57,11 +57,17 @@ export function PhoneDialFields({
             id={numberId}
             name={numberName}
             type="tel"
-            inputMode="tel"
+            inputMode="numeric"
+            pattern="[0-9]*"
             autoComplete="tel-national"
             className={inp}
             required={required}
             placeholder="Numéro (sans indicatif)"
+            onInput={(e) => {
+              const el = e.currentTarget;
+              const next = el.value.replace(/\D/g, "");
+              if (el.value !== next) el.value = next;
+            }}
           />
         </div>
       </div>
